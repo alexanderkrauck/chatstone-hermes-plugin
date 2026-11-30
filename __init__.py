@@ -5,8 +5,12 @@ Disclosure: reads this profile's Hermes SQLite history (including tool output),
 queues it locally and transmits it to the configured Chatstone HTTPS service.
 No memory provider, MCP server, OS scheduler or independent Python environment.
 """
+import asyncio
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from functools import wraps
 from pathlib import Path
 
 VENDOR = Path(__file__).parent / 'vendor'
@@ -65,6 +69,23 @@ def _one_shot_cli():
     return False
 
 
+def _off_loop(handler):
+    @wraps(handler)
+    def dispatch(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            # The client owns the request deadline. Join the worker after it
+            # settles, including when the handler raises.
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                return worker.submit(copy_context().run, handler, *args, **kwargs).result()
+        return handler(*args, **kwargs)
+
+    return dispatch
+
+
 def register(ctx):
     from hermes_constants import get_hermes_home
 
@@ -92,6 +113,7 @@ def register(ctx):
         if operation in ('search_messages', 'search_messages_regex'):
             description += _MY_MESSAGES_DESCRIPTION
 
+        @_off_loop
         def handler(params, _operation=operation, **kwargs):
             del kwargs
             try:
