@@ -53,6 +53,13 @@ def _file(path, mode=None):
             'mtime': info.st_mtime_ns, 'ctime': info.st_ctime_ns}
 
 
+def _same_file(stored, current, device_key):
+    # Device numbers can change across mounts. Keep the original receipts intact:
+    # they are part of the seal and the spool's durable epoch identity.
+    return (isinstance(stored, dict) and type(stored.get(device_key)) is int
+            and stored == current | {device_key: stored[device_key]})
+
+
 def _source(path):
     info = _file(checked_path(path))
     for suffix in ('-wal', '-shm', '-journal'):
@@ -198,8 +205,7 @@ def _checktime(deadline):
 def _capture(path, state, deadline):
     source = Path(state['binding']['source_path'])
     before = _source(source)
-    if (before['device'], before['inode']) != (state['binding']['source_device'],
-                                               state['binding']['source_inode']):
+    if before['inode'] != state['binding']['source_inode']:
         _deny('ACQUISITION_BINDING_MISMATCH')
     target = path / 'snapshot.sqlite3'
     with _open(target, os.O_RDWR | os.O_CREAT | os.O_EXCL):
@@ -301,7 +307,7 @@ class Acquisition:
 
     def _guard(self):
         state = _load(self.path)
-        if state['binding'] != self._binding():
+        if not _same_file(state['binding'], self._binding(), 'source_device'):
             _deny('ACQUISITION_BINDING_MISMATCH')
         # Interrupted/failed work can have an owned, uncommitted tail. Retain
         # it without repair; only finalized clean phases require exact extents.
@@ -312,7 +318,8 @@ class Acquisition:
         for name, receipt in state['files'].items():
             if name not in ('snapshot.sqlite3', 'manifest.sqlite3', 'selected.bin'):
                 _deny()
-            if _file(self.path / name, 0o400 if name == 'snapshot.sqlite3' else 0o600) != receipt:
+            current = _file(self.path / name, 0o400 if name == 'snapshot.sqlite3' else 0o600)
+            if not _same_file(receipt, current, 'device'):
                 _deny('ACQUISITION_FILE_CHANGED')
         return state
 
@@ -411,7 +418,7 @@ class Acquisition:
                 work = dict(state, step_rows=rows)
                 result = acquisition_step(self.path, work, deadline=started + 34.0)
                 _checktime(started + 34.0)
-                if state['binding'] != self._binding():
+                if not _same_file(state['binding'], self._binding(), 'source_device'):
                     _deny('ACQUISITION_BINDING_MISMATCH')
                 state.update(result)
                 state.update(inflight=False, settlement={'wall': wall, 'mono': started,
@@ -497,7 +504,7 @@ class Acquisition:
             finally:
                 iterator.close()
             _checktime(deadline)
-            if state['binding'] != self._binding():
+            if not _same_file(state['binding'], self._binding(), 'source_device'):
                 _deny('ACQUISITION_BINDING_MISMATCH')
             state.update(inflight=False, settlement={'wall': wall, 'mono': started,
                                                      'minimum': time.monotonic() - started})

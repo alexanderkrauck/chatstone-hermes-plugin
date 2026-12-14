@@ -79,8 +79,21 @@ def resume_completed(spool, path):
 
 def _position(spool, path):
     row = spool._db.execute('SELECT binding,high,sweep FROM hermes_position WHERE id=1').fetchone()
-    if row is None or row[0] != _binding(path):
+    if row is None:
         raise ClientError('SOURCE_CHANGED')
+    binding = _binding(path)
+    if row[0] != binding:
+        # macOS can renumber a mounted volume across reboots. Keep both cursors.
+        try:
+            old_path, old_device, old_inode = json.loads(row[0])
+        except (TypeError, ValueError):
+            raise ClientError('SOURCE_CHANGED') from None
+        name, device, inode = json.loads(binding)
+        if (type(old_device) is not int or type(old_inode) is not int
+                or old_path != name or old_inode != inode or old_device == device):
+            raise ClientError('SOURCE_CHANGED')
+        with spool._transaction():
+            spool._db.execute('UPDATE hermes_position SET binding=? WHERE id=1', (binding,))
     return row[1:]
 
 

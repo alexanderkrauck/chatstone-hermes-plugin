@@ -85,6 +85,9 @@ def save_failure(home, error):
 
 
 def guidance(code):
+    if code == 'SOURCE_CHANGED':
+        return ('The Hermes database at the configured path is not the file Chatstone was set up with. '
+                'Queued data is kept.')
     if code == 'QUOTA_EXCEEDED':
         return ('Server quota refused this upload. Queued data is kept. Ask the operator to restore '
                 'the allowance, then run hermes chatstone resume for a recorded quota refusal.')
