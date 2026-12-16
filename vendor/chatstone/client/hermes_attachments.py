@@ -18,7 +18,21 @@ from chatstone.collectors.normalization import canonical
 from chatstone.collectors.policy import SourceDenied, checked_path, open_explicit
 
 CAP = 25_000_000
-_MEDIA = re.compile(r'(?m)^\s*MEDIA:\s*(?:"([^"\n]+)"|([^\s`<>]+))')
+# Mirror Hermes gateway/platforms/base.py: only extend a bare path past spaces
+# when it ends in a deliverable extension. Keep the single-token fallback last.
+_MEDIA_EXTS = (
+    'png|jpg|jpeg|gif|webp|bmp|tiff|svg|mp4|mov|avi|mkv|webm|3gp|'
+    'mp3|m2a|wav|ogg|opus|m4a|flac|pdf|docx|doc|odt|rtf|txt|md|epub|'
+    'xlsx|xls|ods|csv|tsv|json|xml|yaml|yml|kmz|kml|geojson|gpx|pptx|ppt|odp|key|'
+    'zip|tar|gz|tgz|bz2|xz|7z|rar|apk|ipa|html|htm'
+)
+_MEDIA = re.compile(
+    r'''(?im)^[ \t]*([`"'*_]{0,3})MEDIA:[ \t]*'''
+    r'''(?:([`"'])([^\r\n]+?)\2|'''
+    rf'''((?:~/|/|[a-z]:[/\\])[^\r\n`<>]+?\.(?:{_MEDIA_EXTS})'''
+    r'''(?=(?:\\[nrt])*(?:[\s`"'*_,;:)\]}\[（）〈〉《》：，。；！？、“”‘’【】]|MEDIA:|\.(?:\s|$)|$))'''
+    r'''|[^\s`<>]+))'''
+)
 _SAVED = re.compile(r'(?:also saved at:|[Ii]t is saved at:)\s*(.+?)(?:\]|\. (?:Its |Read |If |To ))')
 _INBOUND = re.compile(r'\[User sent (?:an image|audio|a video|a file):\s*([^\]\n]+)\]')
 
@@ -46,7 +60,8 @@ def _references(message):
                 except (ValueError, RecursionError):
                     pass
                 return
-            refs.extend(a or b for a, b in _MEDIA.findall(value))
+            refs.extend(quoted or bare.removesuffix(markers)
+                        for markers, _, quoted, bare in _MEDIA.findall(value))
             refs.extend(_SAVED.findall(value))
             refs.extend(_INBOUND.findall(value))
             if value.startswith(('[', '{')):
