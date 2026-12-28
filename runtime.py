@@ -5,11 +5,13 @@ source of truth when hooks are missed. Queue admission and positions commit toge
 """
 import json
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from chatstone.client import hermes_incremental
 from chatstone.client.delivery import RetryingSpool as Spool
+from chatstone.client.delivery import prepare_session_retries, session_receipt
 from chatstone.client.ingest import IngestClient
 from chatstone.collectors.contracts import ParseLimits, SourceIdentity
 from chatstone.collectors.hermes import _parts, incremental_rows
@@ -46,11 +48,19 @@ def initialize(spool, source):
             '(id INTEGER PRIMARY KEY CHECK(id=1), cursor INTEGER, total INTEGER, done INTEGER, passes INTEGER)')
         with sqlite3.connect(Path(source).as_uri()+'?mode=ro', uri=True, timeout=1) as db:
             total = db.execute('SELECT count(*) FROM sessions').fetchone()[0]
+        # A running 0.1.17 worker still uses positional INSERTs into both
+        # plugin_metadata and plugin_skipped. Keep their layouts unchanged.
         spool._db.execute('INSERT OR IGNORE INTO plugin_metadata VALUES(1,0,?,0,0)', (total,))
+        spool._db.execute('CREATE TABLE IF NOT EXISTS plugin_metadata_schedule '
+            '(id INTEGER PRIMARY KEY CHECK(id=1), next_at REAL NOT NULL)')
+        spool._db.execute('INSERT OR IGNORE INTO plugin_metadata_schedule VALUES(1,0)')
+        prepare_session_retries(spool._db)
         spool._db.execute('CREATE TABLE IF NOT EXISTS plugin_session_seen '
             '(native_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)')
         spool._db.execute('CREATE TABLE IF NOT EXISTS plugin_skipped '
             '(native_id INTEGER PRIMARY KEY, cause TEXT NOT NULL)')
+        spool._db.execute('CREATE TABLE IF NOT EXISTS plugin_size_attempt '
+            '(native_id INTEGER PRIMARY KEY)')
 
 
 def row_failure(error):
@@ -103,10 +113,17 @@ def capture_id(spool, source, native_id, *, advance=None):
                     # The sentinel refuses before any pending/seen write.
                     failure = cause(error, native_id=native_id)
                     prepared = None
+            # Record this reader's attempt atomically with the outcome, even
+            # if the oversized row still fails. An old worker may replace the
+            # skip again, but cannot undo this mark. Queue pressure rolls back.
+            if (failure and failure.get('code') == 'REQUEST_TOO_LARGE') or spool._db.execute(
+                    "SELECT 1 FROM plugin_skipped WHERE native_id=? AND cause LIKE '%REQUEST_TOO_LARGE%'",
+                    (native_id,)).fetchone():
+                spool._db.execute('INSERT OR IGNORE INTO plugin_size_attempt VALUES(?)', (native_id,))
             if prepared is not None:
                 spool._db.execute('DELETE FROM plugin_skipped WHERE native_id=?', (native_id,))
             else:
-                spool._db.execute('INSERT OR REPLACE INTO plugin_skipped VALUES (?,?)',
+                spool._db.execute('INSERT OR REPLACE INTO plugin_skipped(native_id,cause) VALUES (?,?)',
                                   (native_id, json.dumps(failure)))
             if advance is not None:
                 sql, position = advance
@@ -119,9 +136,14 @@ def capture_id(spool, source, native_id, *, advance=None):
     return prepared is not None
 
 
-def retry_skipped(spool, source):
-    # Explicit command only: do not let a permanently bad row consume every tick.
-    ids = [r[0] for r in spool._db.execute('SELECT native_id FROM plugin_skipped ORDER BY native_id DESC')]
+def retry_skipped(spool, source, *, automatic=False):
+    # Look for old-worker size skips even after the first new sync. Manual
+    # backfill still retries all skips, regardless of earlier attempts.
+    query = ("SELECT native_id FROM plugin_skipped s WHERE cause LIKE '%REQUEST_TOO_LARGE%' "
+             'AND NOT EXISTS (SELECT 1 FROM plugin_size_attempt a WHERE a.native_id=s.native_id) '
+             'ORDER BY native_id DESC LIMIT 1'
+             if automatic else 'SELECT native_id FROM plugin_skipped ORDER BY native_id DESC')
+    ids = [r[0] for r in spool._db.execute(query)]
     from chatstone.client.transport import ClientError
     for native_id in ids:
         try:
@@ -130,6 +152,8 @@ def retry_skipped(spool, source):
             if error.code != 'SPOOL_FULL':
                 raise
             break  # Let sync drain the queue; remaining skips stay listed.
+    else:
+        return bool(ids)
 
 
 def capture_history(spool, source, *, limit=32):
@@ -265,7 +289,14 @@ def sync(config, *, seconds=25, one_step=False):
             # Empty flush binds the install without creating/moving any messages.
             if spool._registration is None:
                 spool.flush(client)
+            # Don't replay 32 old messages between every pair of local pages.
+            # Recheck the live tail at least once per second of scanning.
+            scan_until = min(end, monotonic()+1)
             metadata_more = sync_metadata(spool, config['source_path'], client)
+            while metadata_more and not one_step and monotonic() < scan_until:
+                metadata_more = sync_metadata(spool, config['source_path'], client)
+            if retry_skipped(spool, config['source_path'], automatic=True):
+                continue
             history = spool._db.execute('SELECT remaining,enabled FROM plugin_backfill').fetchone()
             if not all(history):
                 if history[0] == 0:
@@ -292,32 +323,39 @@ def sync_metadata(spool, source, client, *, limit=64):
     """One resumable metadata batch, acknowledged fingerprints only; no messages.
 
     Repeat the scan because Hermes has no trustworthy metadata update clock.
-    Missing server sessions are not acknowledged and are retried on the next pass.
+    Missing server sessions retain a separate, bounded retry deadline.
     """
     import hashlib
 
     from chatstone.collectors.hermes import session_metadata
     from chatstone.collectors.normalization import canonical
-    cursor, total, done, passes = spool._db.execute(
-        'SELECT cursor,total,done,passes FROM plugin_metadata').fetchone()
+    cursor, total, done, passes, next_at = spool._db.execute(
+        'SELECT cursor,total,done,passes,next_at FROM plugin_metadata '
+        'JOIN plugin_metadata_schedule USING(id)').fetchone()
+    now = time.time()
+    if now < next_at:
+        return False
     if done >= total:
         cursor, done = 0, 0
         with sqlite3.connect(Path(source).as_uri()+'?mode=ro', uri=True, timeout=1) as db:
             total = db.execute('SELECT count(*) FROM sessions').fetchone()[0]
     rows = session_metadata(Path(source), after=cursor, limit=limit)
     changed = []
-    for rowid, payload in rows:
+    for _, payload in rows:
+        if payload is None:
+            continue
         fingerprint = hashlib.sha256(canonical(payload)).hexdigest()
-        seen = spool._db.execute('SELECT fingerprint FROM plugin_session_seen WHERE native_id=?',
-                                 (payload['native_session_id'],)).fetchone()
-        if seen != (fingerprint,):
+        native = payload['native_session_id']
+        skip = spool._db.execute('SELECT 1 FROM plugin_session_seen WHERE native_id=? AND fingerprint=? '
+            'UNION ALL SELECT 1 FROM session_retry WHERE native=? AND next_at>?',
+            (native, fingerprint, native, now)).fetchone()
+        if not skip:
             changed.append((payload, fingerprint))
-    applied = set()
     if changed:
         receipt = client.update_sessions(install_id=spool.install_id, sessions=[p for p,f in changed])
-        applied = set(receipt['applied'])
     complete = len(rows) < limit or done+len(rows) >= total
     with spool._transaction():
+        applied = session_receipt(spool._db, changed, receipt) if changed else set()
         for payload, fingerprint in changed:
             if payload['native_session_id'] in applied:
                 spool._db.execute('INSERT OR REPLACE INTO plugin_session_seen VALUES(?,?)',
@@ -325,6 +363,8 @@ def sync_metadata(spool, source, client, *, limit=64):
         spool._db.execute('UPDATE plugin_metadata SET cursor=?,total=?,done=?,passes=?',
             (rows[-1][0] if rows else cursor, total, total if complete else done+len(rows),
              passes+int(complete)))
+        if complete:
+            spool._db.execute('UPDATE plugin_metadata_schedule SET next_at=?', (time.time()+30,))
     return not complete
 
 

@@ -17,6 +17,8 @@ from chatstone.collectors.contracts import Attachment, Part
 from chatstone.collectors.normalization import canonical
 from chatstone.collectors.policy import SourceDenied, checked_path, open_explicit
 
+from . import attachment_budget, ingest
+
 CAP = 25_000_000
 # Mirror Hermes gateway/platforms/base.py: only extend a bare path past spaces
 # when it ends in a deliverable extension. Keep the single-token fallback last.
@@ -85,9 +87,12 @@ def _references(message):
     return tuple(dict.fromkeys(refs))[:100]
 
 
-def _capture(home, reference):
+def _inspect(home, reference):
     if reference.startswith('file://'):
-        url = urlsplit(reference)
+        try:
+            url = urlsplit(reference)
+        except ValueError:
+            return Capture(reference, 'unsupported')
         if url.netloc not in ('', 'localhost'):
             return Capture(reference, 'unsupported')
         reference = unquote(url.path)
@@ -108,26 +113,20 @@ def _capture(home, reference):
                 'cache', 'image_cache', 'audio_cache', 'document_cache', 'video_cache', 'screenshots')):
             raise SourceDenied('SOURCE_NOT_ALLOWLISTED')
         with open_explicit(path) as stream:
-            before = os.fstat(stream.fileno())
-            size = before.st_size
+            size = os.fstat(stream.fileno()).st_size
             mime = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
             if size > CAP:
                 return Capture(reference, 'oversize', size, content_type=mime)
-            data = stream.read(CAP + 1)
-            after = os.fstat(stream.fileno())
-            if (len(data) != size or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-                    != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
-                return Capture(reference, 'unsupported', size, content_type=mime)
-        return Capture(reference, 'ready', size, hashlib.sha256(data).hexdigest(), mime, data)
+        return Capture(reference, 'candidate', size, content_type=mime)
     except FileNotFoundError:
         return Capture(reference, 'missing')
     except (SourceDenied, PermissionError, ValueError, OSError):
         return Capture(reference, 'denied')
 
 
-def capture_attachments(hermes_home, message, uploader=None):
+def capture_attachments(hermes_home, message, uploader=None, *, parsed_record=None):
     home = checked_path(Path(hermes_home))
-    captures = [_capture(home, ref) for ref in _references(message)]
+    captures = [_inspect(home, ref) for ref in _references(message)]
     if message.get('role') in ('user', 'assistant'):
         from chatstone.collectors.binary import extract_content
         from chatstone.collectors.contracts import ParseLimits
@@ -144,6 +143,34 @@ def capture_attachments(hermes_home, message, uploader=None):
                         'oversize' if item.oversize else 'ready', item.size,
                         item.sha256, item.content_type, item.data))
                     seen_inline.add(item.sha256)
+    indexes = [i for i, item in enumerate(captures) if item.status == 'candidate']
+    if indexes:
+        files = [(home / item.reference, item.size, item.content_type)
+                 for item in captures if item.status == 'candidate']
+
+        def render(selected):
+            result = captures.copy()
+            for i, original in zip(indexes, selected, strict=True):
+                if original is None:
+                    result[i] = replace(captures[i], status='unsupported')
+                elif original.oversize:
+                    result[i] = replace(captures[i], status='oversize')
+                else:
+                    result[i] = replace(captures[i], status='ready', sha256=original.sha256,
+                                        data=original.data)
+            return result
+
+        def preview(selected):
+            items = render(selected)
+            if parsed_record is not None:
+                return attachment_budget.fits(_enrich(parsed_record, items))
+            # Standalone capture has no envelope. Reserve its maximum metadata.
+            sizes = {item.sha256: item.size for item in items if item.status == 'ready'}
+            return (sum(4 * ((size+2)//3) for size in sizes.values())
+                    <= ingest.MAX_SPOOL_JSON_BYTES - ingest.MAX_INGEST_JSON_BYTES)
+
+        inline = [item for item in captures if item.status == 'ready']
+        captures = render(attachment_budget.capture_files(files, preview, existing=inline))
     captures = tuple(captures)
     if uploader is not None:
         uploaded = set()
@@ -163,9 +190,17 @@ def enrich_record(hermes_home, parsed_record):
     if not isinstance(native, dict):
         native = {}
     captures = capture_attachments(hermes_home, {**native, 'role': message.role,
-        'content': native.get('content', message.content)})
+        'content': native.get('content', message.content)}, parsed_record=parsed_record)
     if not captures:
         return parsed_record
+    result = _enrich(parsed_record, captures)
+    # Even the markers may exceed the metadata boundary for near-limit text.
+    # Preserve the original record rather than lose it to optional enrichment.
+    return result if attachment_budget.fits(result) else parsed_record
+
+
+def _enrich(parsed_record, captures):
+    message = parsed_record.message
     parts, attachments = list(message.parts), {a.sha256: a for a in parsed_record.attachments}
     warnings = list(message.warnings)
     for item in captures:

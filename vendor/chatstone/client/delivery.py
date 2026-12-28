@@ -8,6 +8,31 @@ from .spool import Spool
 from .transport import ClientError
 
 
+def prepare_session_retries(db):
+    db.execute('CREATE TABLE IF NOT EXISTS session_retry '
+               '(native TEXT PRIMARY KEY, delay INTEGER NOT NULL, next_at REAL NOT NULL)')
+
+
+def session_receipt(db, changed, receipt):
+    """An absent ID usually means the first message hasn't landed yet.
+
+    Commit retry deadlines with the caller's confirmed fingerprints, never in
+    place of them. Leave time for the next scan even at maximum backoff.
+    """
+    sent = {value['native_session_id'] for value, _ in changed}
+    applied = receipt.get('applied')
+    if not isinstance(applied, list) or any(not isinstance(n, str) or n not in sent for n in applied):
+        raise ClientError('INVALID_ACK')
+    applied = set(applied)
+    now = time.time()
+    for native in sent - applied:
+        row = db.execute('SELECT delay FROM session_retry WHERE native=?', (native,)).fetchone()
+        delay = min(180, 2 * row[0]) if row else 60
+        db.execute('INSERT OR REPLACE INTO session_retry VALUES(?,?,?)', (native, delay, now+delay))
+    db.executemany('DELETE FROM session_retry WHERE native=?', ((n,) for n in applied))
+    return applied
+
+
 def metadata_only(value):
     if isinstance(value, dict):
         return {k: None if k == 'data_base64' else metadata_only(v) for k, v in value.items()}

@@ -480,7 +480,8 @@ def session_metadata(db_path: Path, *, after=0, limit=64):
     """Bounded rowid-ordered metadata read; no message bodies or private origin IDs.
 
     Older Hermes schemas omit new columns. The source is never written/checkpointed.
-    Returns (rowid, payload) for durable reconciliation without changing message hashes.
+    Return (rowid, None) for empty sessions so they still advance scan progress.
+    Check actual rows via the session_id index, not the optional cached counter.
     """
     db_path = checked_path(db_path)
     with sqlite3.connect(db_path.as_uri()+'?mode=ro', uri=True, timeout=1) as db:
@@ -494,10 +495,14 @@ def session_metadata(db_path: Path, *, after=0, limit=64):
             else 'NULL' for name in _SESSION_FIELDS)
         deadline = time.monotonic()+2
         db.set_progress_handler(lambda: int(time.monotonic()>=deadline), 1000)
-        rows = db.execute(f'SELECT rowid,{selected} FROM sessions WHERE rowid>? ORDER BY rowid LIMIT ?',
+        rows = db.execute(f'SELECT rowid,EXISTS(SELECT 1 FROM messages WHERE session_id=sessions.id),'
+                          f'{selected} FROM sessions WHERE rowid>? ORDER BY rowid LIMIT ?',
                           (after, min(64, limit))).fetchall()
     result = []
-    for rowid, *values in rows:
+    for rowid, populated, *values in rows:
+        if not populated:
+            result.append((rowid, None))
+            continue
         raw = dict(zip(_SESSION_FIELDS, values, strict=True))
         try:
             origin = json.loads(raw['origin_json'] or '{}')

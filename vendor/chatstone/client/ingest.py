@@ -8,6 +8,7 @@ from uuid import UUID
 from .transport import Client, ClientError, encode_json
 
 MAX_INGEST_JSON_BYTES = 2_097_152
+MAX_SPOOL_JSON_BYTES = 100_000_000
 
 
 def encode_ingest_json(value):
@@ -28,7 +29,7 @@ def encode_spool_json(value):
             return {k: (None if k == 'data_base64' else metadata(item)) for k, item in v.items()}
         return v
     encode_ingest_json(metadata(value))
-    return encode_json(value, maximum=100_000_000)
+    return encode_json(value, maximum=MAX_SPOOL_JSON_BYTES)
 
 
 def encode_record(record):
