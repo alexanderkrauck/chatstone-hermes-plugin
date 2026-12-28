@@ -23,12 +23,14 @@ assert spec is not None and spec.loader is not None
 plugin = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = plugin
 spec.loader.exec_module(plugin)
+runtime = importlib.import_module('.runtime', plugin.__name__)
+client_package = runtime.IngestClient.__module__.rsplit('.', 1)[0]
 
 
 class PublicSmoke(unittest.TestCase):
     @unittest.skipUnless((ROOT/'schemas.json').is_file(), 'Requires generated release schemas')
     def test_native_search_keeps_two_tools_and_preserves_search_intent(self):
-        from chatstone.client.transport import Client
+        Client = importlib.import_module(client_package+'.transport').Client
 
         config = importlib.import_module('.config', plugin.__name__)
         tools = {}
@@ -88,7 +90,7 @@ class PublicSmoke(unittest.TestCase):
 
     @unittest.skipUnless((ROOT/'schemas.json').is_file(), 'Requires generated release schemas')
     def test_native_handler_from_running_event_loop(self):
-        from chatstone.client.transport import Client
+        Client = importlib.import_module(client_package+'.transport').Client
 
         config = importlib.import_module('.config', plugin.__name__)
         tools = {}
@@ -139,13 +141,11 @@ class PublicSmoke(unittest.TestCase):
                     parts = list(path.relative_to(ROOT/'vendor').with_suffix('').parts)
                     if parts[-1] == '__init__':
                         parts.pop()
-                    name = '.'.join(parts)
+                    name = plugin.__name__ + '.vendor.' + '.'.join(parts)
                 importlib.import_module(name)
 
     def test_reader_admission_skip_retry_and_restart(self):
-        from chatstone_public_smoke import runtime
-
-        from chatstone.client.spool import Spool
+        Spool = importlib.import_module(client_package+'.spool').Spool
         with tempfile.TemporaryDirectory() as temporary:
             # Darwin's temporary root traverses /var -> /private/var. Give the
             # trusted fixture its canonical path; keep Spool's symlink refusal.

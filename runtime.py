@@ -9,19 +9,19 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from chatstone.client import hermes_incremental
-from chatstone.client.delivery import RetryingSpool as Spool
-from chatstone.client.delivery import prepare_session_retries, session_receipt
-from chatstone.client.ingest import IngestClient
-from chatstone.collectors.contracts import ParseLimits, SourceIdentity
-from chatstone.collectors.hermes import _parts, incremental_rows
-from chatstone.collectors.normalization import record
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client import hermes_incremental
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.delivery import RetryingSpool as Spool
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.delivery import prepare_session_retries, session_receipt
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.ingest import IngestClient
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.contracts import ParseLimits, SourceIdentity
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.hermes import _parts, incremental_rows
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.normalization import record
 
 
 def enrich(source, parsed):
     # Optional canonical attachment library, bundled when merged. No URL fetching.
     try:
-        from chatstone.client.hermes_attachments import enrich_record
+        from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.hermes_attachments import enrich_record
     except ImportError:
         return parsed
     return enrich_record(Path(source).parent, parsed)
@@ -66,9 +66,9 @@ def initialize(spool, source):
 def row_failure(error):
     # Only deterministic source/parse errors can be skipped. Disk, queue,
     # network, schema and busy/timeout failures leave the cursor untouched.
-    from chatstone.client.transport import ClientError
-    from chatstone.collectors.policy import SourceDenied
-    from chatstone.collectors.wire import RequestError
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import ClientError
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.policy import SourceDenied
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.wire import RequestError
     if isinstance(error, RequestError):
         return True
     if isinstance(error, SourceDenied):
@@ -83,7 +83,7 @@ def row_failure(error):
 
 
 def capture_id(spool, source, native_id, *, advance=None):
-    from chatstone.client.transport import ClientError
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import ClientError
 
     from .errors import cause
     try:
@@ -144,7 +144,7 @@ def retry_skipped(spool, source, *, automatic=False):
              'ORDER BY native_id DESC LIMIT 1'
              if automatic else 'SELECT native_id FROM plugin_skipped ORDER BY native_id DESC')
     ids = [r[0] for r in spool._db.execute(query)]
-    from chatstone.client.transport import ClientError
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import ClientError
     for native_id in ids:
         try:
             capture_id(spool, source, native_id)
@@ -177,8 +177,8 @@ def prepare_row(spool, source, raw, seq):
         native_role=raw['role'], text=raw['content'] or '', limits=limits,
         native_source=raw['native_source'], parts=parts, warnings=warnings,
         tool_result=(raw['tool_call_id'], raw['tool_name']) if raw['role']=='tool' else None)
-    from chatstone.client.ingest import _wire_record, encode_spool_json
-    from chatstone.collectors.wire import decode_record
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.ingest import _wire_record, encode_spool_json
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.wire import decode_record
     prepared = spool._prepare(enrich(source, parsed))
     envelope = json.loads(prepared[3])
     converted = _wire_record(envelope['records'][0])
@@ -226,7 +226,7 @@ def continue_legacy(spool, source):
     stage = spool.path.with_name(spool.path.name+'.acquisition')
     if not stage.exists():
         return None
-    from chatstone.client.hermes_acquisition import Acquisition
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.hermes_acquisition import Acquisition
     epoch = Acquisition(spool, Path(source))
     status = epoch.status()
     phase = status['phase']
@@ -277,7 +277,7 @@ def sync(config, *, seconds=25, one_step=False):
                 spool.flush(client)
                 refused = spool.status()['errors']
                 if refused:
-                    from chatstone.client.transport import ClientError
+                    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import ClientError
                     raise ClientError(next(iter(refused)))
                 continue
             tail = spool._db.execute('SELECT tail FROM hermes_fresh').fetchone()[0]
@@ -327,8 +327,8 @@ def sync_metadata(spool, source, client, *, limit=64):
     """
     import hashlib
 
-    from chatstone.collectors.hermes import session_metadata
-    from chatstone.collectors.normalization import canonical
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.hermes import session_metadata
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.normalization import canonical
     cursor, total, done, passes, next_at = spool._db.execute(
         'SELECT cursor,total,done,passes,next_at FROM plugin_metadata '
         'JOIN plugin_metadata_schedule USING(id)').fetchone()
@@ -378,7 +378,7 @@ def snapshot(spool):
 
 
 def tool_result(config, operation, params):
-    from chatstone.client.transport import Client, ClientError
+    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import Client, ClientError
     try:
         value = Client(config['origin'], secret_getter=lambda: config['read_key']).query(operation, **params)
     except ClientError as error:

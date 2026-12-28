@@ -7,6 +7,11 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client import spool
+from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.policy import SourceDenied
+
+from . import config
+
 BUSY_CODES = frozenset({'PLUGIN_BUSY', 'SPOOL_BUSY'})
 
 # Only fixed local RuntimeError codes are eligible; never arbitrary message text.
@@ -25,13 +30,12 @@ LOCAL_CODES = frozenset({
 
 def cause(error, *, native_id=None):
     """No repr/message, locals, absolute paths, or foreign traceback frames."""
-    from chatstone.collectors.policy import SourceDenied
     code = getattr(error, 'code', None)
     if not isinstance(code, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{1,79}', code):
         code = str(error) if (type(error) is RuntimeError or isinstance(error, SourceDenied)) and str(error) in LOCAL_CODES else None
     frames = []
     plugin = Path(__file__).resolve().parent
-    client = Path(__import__('chatstone.client.spool', fromlist=['Spool']).__file__).resolve().parent
+    client = Path(spool.__file__).resolve().parent
     collectors = client.parent/'collectors'
     tb = error.__traceback__
     while tb:
@@ -59,8 +63,7 @@ def describe(value):
 def status_lock(home):
     # Independent of the sync lease: even a failed lease acquisition can record
     # a cause without overwriting a concurrent owner's successful snapshot.
-    from .config import root
-    fd = os.open(root(home)/'.status.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fd = os.open(config.root(home)/'.status.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -71,16 +74,15 @@ def status_lock(home):
 def save_failure(home, error):
     if getattr(error, 'code', None) in BUSY_CODES:
         return None
-    from .config import read_private, root, write_private
     value = cause(error)
-    path = root(home)/'status.json'
+    path = config.root(home)/'status.json'
     with status_lock(home):
         try:
-            previous = read_private(path)
+            previous = config.read_private(path)
         except (FileNotFoundError, ValueError):
             previous = {}
         previous.update(last_cause=value, last_error=describe(value), last_error_code=value.get('code'))
-        write_private(path, previous)
+        config.write_private(path, previous)
     return value
 
 

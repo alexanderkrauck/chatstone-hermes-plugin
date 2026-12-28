@@ -79,7 +79,7 @@ def _wire_record(value):
     if not changed:
         return value
 
-    from chatstone.collectors.normalization import canonical
+    from ..collectors.normalization import canonical
 
     try:
         semantic = canonical({key: original[key] for key in ('native_role', 'content', 'parts')})

@@ -18,8 +18,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from chatstone.collectors.normalization import canonical
-from chatstone.collectors.policy import SourceDenied, checked_path, directory_anchor
+from ..collectors.normalization import canonical
+from ..collectors.policy import SourceDenied, checked_path, directory_anchor
 
 _POLICY = {'capture_bytes': 2 * 1024**3, 'selected_bytes': 1536 * 1024**2,
            'metadata_bytes': 128 * 1024**2, 'active_seconds': 600.0,
@@ -124,7 +124,7 @@ def _fail(path, state, error):
     checkpoint is readable. The caller must stop; storage may be unable to
     retain that fact for a fresh process. No durable FAILED claim is made then.
     """
-    from chatstone.collectors.hermes_reader import ReaderUnreaped
+    from ..collectors.hermes_reader import ReaderUnreaped
 
     ordinary = (OSError, sqlite3.Error, SourceDenied)
     translate = isinstance(error, ordinary) and not isinstance(error, ReaderUnreaped)
@@ -396,7 +396,7 @@ class Acquisition:
 
     def advance(self, *, rows=4096):
         """One finite phase; no row exposure. Failure retains the entire sibling."""
-        from chatstone.collectors.hermes_reader import acquisition_step
+        from ..collectors.hermes_reader import acquisition_step
 
         started, wall = time.monotonic(), time.time()
         state = self._guard()
@@ -440,9 +440,9 @@ class Acquisition:
         it does not mutate captured files or repeat a source acquisition. Partial
         state.next/error persistence remains a visible stop, never repaired here.
         """
-        from chatstone.collectors.contracts import ParseLimits, SourceIdentity
-        from chatstone.collectors.hermes import _parts
-        from chatstone.collectors.normalization import record
+        from ..collectors.contracts import ParseLimits, SourceIdentity
+        from ..collectors.hermes import _parts
+        from ..collectors.normalization import record
 
         started, wall = time.monotonic(), time.time()
         descriptor = self.sealed_descriptor()
@@ -584,7 +584,7 @@ def _syncfile(path):
 
 
 def _order(path, state, deadline):
-    from chatstone.collectors.hermes import _ordered_locators
+    from ..collectors.hermes import _ordered_locators
 
     source = manifest = None
     chain, count = _ZERO, 0
@@ -620,14 +620,14 @@ def _order(path, state, deadline):
 
 
 def _raw(data):
-    from chatstone.collectors.hermes import (
+    from ..collectors.hermes import (
         _DISPLAY_KINDS,
         _FIELDS,
         _INPUT_FIELDS,
         _locator,
         _valid_native_input,
     )
-    from chatstone.collectors.hermes_reader import _decode
+    from ..collectors.hermes_reader import _decode
 
     raw = _decode(data)
     required = {*_FIELDS, 'native_source'}
@@ -648,7 +648,7 @@ def _raw(data):
 
 
 def _acquire(path, state, deadline):
-    from chatstone.collectors.hermes import _frozen_rows
+    from ..collectors.hermes import _frozen_rows
 
     started = time.monotonic()
     source = manifest = None

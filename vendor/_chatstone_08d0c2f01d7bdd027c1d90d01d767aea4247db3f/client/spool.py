@@ -507,7 +507,7 @@ class Spool:
             if (error.code != 'REQUEST_TOO_LARGE' or self.source != 'hermes'
                     or hashlib.sha256(record.raw_record).hexdigest() != message.raw_hash):
                 raise
-            from chatstone.collectors.hermes import legacy_capture_raw
+            from ..collectors.hermes import legacy_capture_raw
 
             legacy = legacy_capture_raw(record.raw_record)
             if legacy is None:
@@ -531,7 +531,7 @@ class Spool:
         if batch is None:
             raise ClientError('REQUEST_TOO_LARGE')
         if self.source == 'hermes' and previous is not None:
-            from chatstone.collectors.hermes import legacy_capture_raw
+            from ..collectors.hermes import legacy_capture_raw
 
             # Compare at admission, under the same writer transaction, including
             # repeated native IDs in an epoch group. Never rewrite old state/raws.

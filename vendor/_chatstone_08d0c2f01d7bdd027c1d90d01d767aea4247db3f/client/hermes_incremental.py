@@ -7,9 +7,9 @@ No deletion propagation: Chatstone retains the last captured revision.
 import json
 from pathlib import Path
 
-from chatstone.collectors.contracts import ParseLimits, SourceIdentity
-from chatstone.collectors.hermes import _parts, incremental_rows, maximum_id
-from chatstone.collectors.normalization import record
+from ..collectors.contracts import ParseLimits, SourceIdentity
+from ..collectors.hermes import _parts, incremental_rows, maximum_id
+from ..collectors.normalization import record
 
 from .hermes_attachments import enrich_record
 from .transport import ClientError

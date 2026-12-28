@@ -10,8 +10,8 @@ import re
 from dataclasses import asdict, fields
 from datetime import datetime
 
-from chatstone.collectors.contracts import Attachment, NormalizedMessage, ParsedRecord, Part
-from chatstone.collectors.normalization import canonical
+from ..collectors.contracts import Attachment, NormalizedMessage, ParsedRecord, Part
+from ..collectors.normalization import canonical
 
 
 class RequestError(ValueError):

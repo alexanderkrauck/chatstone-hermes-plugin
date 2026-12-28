@@ -3,8 +3,8 @@ import hashlib
 import os
 from dataclasses import replace
 
-from chatstone.collectors.contracts import Attachment
-from chatstone.collectors.policy import SourceDenied, open_explicit
+from ..collectors.contracts import Attachment
+from ..collectors.policy import SourceDenied, open_explicit
 
 from . import ingest
 from .transport import ClientError

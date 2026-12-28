@@ -6,6 +6,7 @@ queues it locally and transmits it to the configured Chatstone HTTPS service.
 No memory provider, MCP server, OS scheduler or independent Python environment.
 """
 import asyncio
+import importlib
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -13,9 +14,28 @@ from contextvars import copy_context
 from functools import wraps
 from pathlib import Path
 
-VENDOR = Path(__file__).parent / 'vendor'
-if VENDOR.is_dir() and str(VENDOR) not in sys.path:
-    sys.path.insert(0, str(VENDOR))
+VENDOR = Path(__file__).resolve().parent / 'vendor'
+
+
+def _forget_previous_vendor():
+    # Hermes evicts the profile's plugin package, not the top-level imports
+    # made by <=0.1.18. Files may already have disappeared in the update.
+    for name, module in list(sys.modules.items()):
+        if name.split('.', 1)[0] != 'chatstone' and not name.startswith('_chatstone_'):
+            continue
+        origin = getattr(module, '__file__', None)
+        if (origin and Path(origin).resolve().is_relative_to(VENDOR)
+                and sys.modules.get(name) is module):
+            sys.modules.pop(name, None)
+    importlib.invalidate_caches()
+
+
+if VENDOR.is_dir():
+    _forget_previous_vendor()
+    # The legacy acquisition reader's spawned subprocess must be able to
+    # import its build-specific entry points without a Hermes plugin loader.
+    if str(VENDOR) not in sys.path:
+        sys.path.append(str(VENDOR))
 
 _PLAIN_SEARCH_DESCRIPTION = (
     'Search case-insensitive text, newest first. New queries of plain words or names default to '
@@ -96,6 +116,8 @@ def register(ctx):
     home = get_hermes_home()  # Capture owning profile, never resolve in a background thread.
     if not _one_shot_cli():
         worker = Worker(home)
+        if hasattr(ctx, 'on_unload'):
+            ctx.on_unload(worker.stop)
         # The app/gateway reconciles even without a session hook; one-shot CLI
         # actions own their lease and sync, so must not spawn a competing worker.
         worker.start()

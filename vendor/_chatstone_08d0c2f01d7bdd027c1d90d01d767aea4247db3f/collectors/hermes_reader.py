@@ -194,7 +194,7 @@ def _acquisition_worker(writer, path, state, seconds, parent_pid):
     import signal
     import sys
 
-    from chatstone.client.hermes_acquisition import _perform_step
+    from ..client.hermes_acquisition import _perform_step
 
     try:
         if sys.platform == 'linux':
@@ -274,3 +274,6 @@ def acquisition_step(path, state, *, deadline):
         if isinstance(error, SourceDenied):
             raise
         raise SourceDenied('ACQUISITION_STEP_FAILED') from None
+
+if __name__ != '_chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.hermes_reader':
+    from _chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.hermes_reader import _worker, _acquisition_worker

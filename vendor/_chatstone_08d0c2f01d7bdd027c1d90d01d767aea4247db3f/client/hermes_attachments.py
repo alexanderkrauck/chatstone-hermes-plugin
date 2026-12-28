@@ -13,9 +13,9 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from chatstone.collectors.contracts import Attachment, Part
-from chatstone.collectors.normalization import canonical
-from chatstone.collectors.policy import SourceDenied, checked_path, open_explicit
+from ..collectors.contracts import Attachment, Part
+from ..collectors.normalization import canonical
+from ..collectors.policy import SourceDenied, checked_path, open_explicit
 
 from . import attachment_budget, ingest
 
@@ -128,8 +128,8 @@ def capture_attachments(hermes_home, message, uploader=None, *, parsed_record=No
     home = checked_path(Path(hermes_home))
     captures = [_inspect(home, ref) for ref in _references(message)]
     if message.get('role') in ('user', 'assistant'):
-        from chatstone.collectors.binary import extract_content
-        from chatstone.collectors.contracts import ParseLimits
+        from ..collectors.binary import extract_content
+        from ..collectors.contracts import ParseLimits
         seen_inline = set()
         for field in ('content', 'api_content'):
             text = message.get(field)
