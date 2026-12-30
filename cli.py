@@ -11,8 +11,8 @@ from uuid import uuid4
 
 import httpx
 
-from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.spool import Spool
-from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import TOKEN, Client, ClientError, decode_json, encode_json
+from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client.spool import Spool
+from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client.transport import TOKEN, Client, ClientError, decode_json, encode_json
 
 from .config import load, read_private, root, write_private
 from .runtime import initialize, open_spool, retry_skipped, snapshot, sync
@@ -103,7 +103,7 @@ def status(home):
         stage = spool.path.with_name(spool.path.name+'.acquisition')
         phase = None
         if stage.exists():
-            from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.hermes_acquisition import Acquisition
+            from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client.hermes_acquisition import Acquisition
             phase = Acquisition(spool, Path(config['source_path'])).status()['phase']
     print('Device: '+config['device'])
     print('Last sync: '+str(saved.get('last_sync','not yet')))
@@ -164,8 +164,8 @@ def diagnose(home):
             print('Skipped native ID '+str(native_id)+': '+describe(json.loads(value)))
         # Older releases may already have admitted an invalid envelope. Identify
         # it without dropping uncertain delivery or rotating any durable ID.
-        from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.ingest import _wire_record
-        from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.wire import decode_record
+        from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client.ingest import _wire_record
+        from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.collectors.wire import decode_record
 
         from .errors import cause, describe
         for (payload,) in spool._db.execute('SELECT payload FROM pending ORDER BY seq'):
@@ -211,8 +211,8 @@ def adopt(home, old):
 
 
 def _checked_resume_prefix(payload, header, spool, native):
-    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.ingest import _wire_record, identity
-    from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.wire import decode_record
+    from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client.ingest import _wire_record, identity
+    from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.collectors.wire import decode_record
 
     try:
         identity(header['batch_id'])

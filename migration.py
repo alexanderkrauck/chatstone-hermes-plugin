@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client.transport import TOKEN, Client
+from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client.transport import TOKEN, Client
 
 from .config import read_private
 

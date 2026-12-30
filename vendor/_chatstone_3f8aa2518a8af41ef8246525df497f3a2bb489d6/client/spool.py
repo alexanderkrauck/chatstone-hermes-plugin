@@ -37,6 +37,12 @@ _EPOCH_STOP_INDEX = ("CREATE INDEX epoch_pending_stop ON pending(seq) WHERE code
                      "OR receipt IN ('rejected','denied')")
 
 
+def _with_raw(value, raw):
+    """Reconstruct a comparison record without touching the queued original."""
+    return {**value, 'raw_record_base64': base64.b64encode(raw).decode('ascii'),
+            'message': {**value['message'], 'raw_hash': hashlib.sha256(raw).hexdigest()}}
+
+
 class Spool:
     def __init__(self, path, *, source, host, destination, max_bytes=67108864, max_pending=1000,
                  existing_only=False, expected_install=None):
@@ -512,8 +518,7 @@ class Spool:
             legacy = legacy_capture_raw(record.raw_record)
             if legacy is None:
                 raise
-            value['raw_record_base64'] = base64.b64encode(legacy).decode('ascii')
-            value['message']['raw_hash'] = hashlib.sha256(legacy).hexdigest()
+            value = _with_raw(value, legacy)
             fingerprint = hashlib.sha256(encode_spool_json(value)).hexdigest()
             body = encode_spool_json(
                 {'install_id': self.install_id, 'batch_id': batch, 'records': [value]})
@@ -531,17 +536,25 @@ class Spool:
         if batch is None:
             raise ClientError('REQUEST_TOO_LARGE')
         if self.source == 'hermes' and previous is not None:
-            from ..collectors.hermes import legacy_capture_raw
+            from ..collectors.hermes import compaction_variants, legacy_capture_raw
 
             # Compare at admission, under the same writer transaction, including
-            # repeated native IDs in an epoch group. Never rewrite old state/raws.
+            # repeated native IDs in an epoch group.
             value = json.loads(body)['records'][0]
-            legacy = legacy_capture_raw(base64.b64decode(value['raw_record_base64']))
-            if legacy is not None:
-                value['raw_record_base64'] = base64.b64encode(legacy).decode('ascii')
-                value['message']['raw_hash'] = hashlib.sha256(legacy).hexdigest()
-                if previous == (hashlib.sha256(encode_spool_json(value)).hexdigest(),):
-                    return None
+            raw = base64.b64decode(value['raw_record_base64'])
+
+            def matches(candidate):
+                encoded = encode_spool_json(_with_raw(value, candidate))
+                return hashlib.sha256(encoded).hexdigest() == previous[0]
+
+            if any(matches(variant) for variant in compaction_variants(raw)):
+                # Remember this observation in the old format so a still-running
+                # 0.1.19 worker also skips it. Never change a pending payload.
+                self._db.execute('UPDATE seen SET fingerprint=? WHERE native=?', (fingerprint, native))
+                return None
+            legacy = legacy_capture_raw(raw)
+            if legacy is not None and matches(legacy):
+                return None
         if self._db.execute('SELECT count(*) FROM pending').fetchone()[0] >= self.max_pending:
             raise ClientError('SPOOL_FULL')
         self._db.execute('INSERT INTO pending(batch,payload) VALUES (?,?)', (batch, body))

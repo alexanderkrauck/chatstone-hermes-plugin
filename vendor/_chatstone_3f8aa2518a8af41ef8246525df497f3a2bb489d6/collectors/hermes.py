@@ -202,18 +202,41 @@ def _capture_input(connection, raw, joins):
     return raw
 
 
+def _comparison_raw(data):
+    from .hermes_reader import _decode
+
+    try:
+        return _decode(data)
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
+def compaction_variants(data):
+    """Comparison only: try the usual two-bit flip first, then each mark alone."""
+    from .normalization import canonical
+
+    raw = _comparison_raw(data)
+    if raw is None:
+        return
+    # Older schemas project absent columns as NULL. Only flip native integer flags.
+    flips = {key: 1 - raw[key] for key in ('active', 'compacted')
+             if type(raw.get(key)) is int and raw[key] in (0, 1)}
+    if len(flips) == 2:
+        yield canonical(raw | flips)
+    for key, value in flips.items():
+        yield canonical(raw | {key: value})
+
+
 def legacy_capture_raw(data):
     """Comparison only; remove supplemental capture fields, never other raw data.
 
     Never send this projection or replace a retained original with it. An exact
     legacy *wire* fingerprint match permits prospective-only capture upgrades.
     """
-    from .hermes_reader import _decode
     from .normalization import canonical
 
-    try:
-        raw = _decode(data)
-    except (ValueError, TypeError, RecursionError):
+    raw = _comparison_raw(data)
+    if raw is None:
         return None
     legacy = {k: v for k, v in raw.items() if k not in {*_INPUT_FIELDS, 'native_input'}}
     return canonical(legacy) if legacy != raw else None
@@ -446,6 +469,10 @@ _SESSION_FIELDS = ('id', 'source', 'created_source', 'chat_type', 'origin_json',
 
 
 def session_kind(source, created_source, platform=None):
+    # A human surface can resume a one-shot. Ignore only its creation label,
+    # never a one-shot current source or platform.
+    if created_source == 'oneshot' and source in _HUMAN_SOURCES:
+        created_source = None
     labels = {source, created_source, platform}
     if 'subagent' in labels:
         return 'subagent'

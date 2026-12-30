@@ -275,5 +275,5 @@ def acquisition_step(path, state, *, deadline):
             raise
         raise SourceDenied('ACQUISITION_STEP_FAILED') from None
 
-if __name__ != '_chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.hermes_reader':
-    from _chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.hermes_reader import _worker, _acquisition_worker
+if __name__ != '_chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.collectors.hermes_reader':
+    from _chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.collectors.hermes_reader import _worker, _acquisition_worker

@@ -7,8 +7,8 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
-from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.client import spool
-from .vendor._chatstone_08d0c2f01d7bdd027c1d90d01d767aea4247db3f.collectors.policy import SourceDenied
+from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.client import spool
+from .vendor._chatstone_3f8aa2518a8af41ef8246525df497f3a2bb489d6.collectors.policy import SourceDenied
 
 from . import config
 

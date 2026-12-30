@@ -46,6 +46,7 @@ _PLAIN_SEARCH_DESCRIPTION = (
     'Fast-word misses only describe the indexed prefixes. A frequent name (over 512 matches) is answered with '
     'its newest whole-word matches in time-boxed pages (warning INDEXED_WORDS_DENSE). '
     'Follow next_cursor with the filters you sent; never switch modes mid-search. '
+    'When provenance_truncated=true, provenance lists only some of the provenance_count copies. '
     'data.match_context is the passage around the first match (its zero-based start, the match at, total_chars). '
     'Counts are lower bounds unless flagged exact; a partial or unfinished search does not prove absence.'
 )
